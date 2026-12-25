@@ -1,6 +1,6 @@
 """
 한국 주식 52주 신고가 × 이정윤 세무사 조건검색식(A~H) × 외국인·기관 연속매집 자동 수집기
-(PBR, ROE, 영업활동 현금흐름 OCF, 잉여현금흐름 FCF 포함 버전)
+(PBR, ROE, 영업활동 현금흐름 OCF, 잉여현금흐름 FCF, KOSPI/KOSDAQ 6M 상대강도 RS, 이평선 역→정 전환 판별 포함 버전)
 """
 
 from __future__ import annotations
@@ -72,19 +72,77 @@ def calc_consecutive_buy_days(ticker: str, end_date: str, lookback_days: int = 4
         return None, None
 
 
-def is_52w_high(ticker: str, end_date: str) -> Tuple[bool, Optional[float], Optional[float]]:
+def calc_index_6m_return(index_code: str, end_date: str) -> Optional[float]:
+    """KOSPI(1001) / KOSDAQ(2001) 최근 약 6개월(126거래일) 수익률(%) 계산."""
+    start_date = (datetime.strptime(end_date, "%Y%m%d") - timedelta(days=200)).strftime("%Y%m%d")
+    try:
+        df = stock.get_index_ohlcv_by_date(start_date, end_date, index_code)
+        if df is None or len(df) < 20 or "종가" not in df.columns:
+            return None
+        last_close = float(df["종가"].iloc[-1])
+        ref_close = float(df["종가"].iloc[-126]) if len(df) >= 126 else float(df["종가"].iloc[0])
+        if ref_close <= 0:
+            return None
+        return round((last_close / ref_close - 1) * 100, 2)
+    except Exception as e:
+        print(f"[WARN] 지수({index_code}) 6개월 수익률 조회 실패: {e}")
+        return None
+
+
+def _classify_ma_alignment(close_series: pd.Series) -> str:
+    """5·20·60·120일 이동평균선으로 정배열 / 역→정 전환 / 혼조 / 역배열 판별."""
+    if close_series is None or len(close_series) < 120:
+        return ""
+    ma5 = close_series.rolling(5).mean()
+    ma20 = close_series.rolling(20).mean()
+    ma60 = close_series.rolling(60).mean()
+    ma120 = close_series.rolling(120).mean()
+
+    c_now = float(close_series.iloc[-1])
+    m5, m20, m60, m120 = float(ma5.iloc[-1]), float(ma20.iloc[-1]), float(ma60.iloc[-1]), float(ma120.iloc[-1])
+
+    is_full_bull = (m5 > m20 > m60 > m120)
+    is_short_bull = (m5 > m20 > m60) and (c_now > m120)
+    is_full_bear = (m5 < m20 < m60 < m120)
+
+    if len(close_series) >= 141:
+        pm5 = float(ma5.iloc[-21])
+        pm20 = float(ma20.iloc[-21])
+        pm60 = float(ma60.iloc[-21])
+        pm120 = float(ma120.iloc[-21])
+        was_full_bull = (pm5 > pm20 > pm60 > pm120)
+        was_not_bull = (pm20 <= pm60) or (pm60 <= pm120) or (not was_full_bull)
+    else:
+        was_not_bull = False
+
+    if (is_full_bull or is_short_bull) and was_not_bull:
+        return "역→정 전환"
+    if is_full_bull:
+        return "정배열"
+    if is_full_bear:
+        return "역배열"
+    return "혼조"
+
+
+def is_52w_high(ticker: str, end_date: str) -> Tuple[bool, Optional[float], Optional[float], Optional[float], str]:
     start_date = (datetime.strptime(end_date, "%Y%m%d") - timedelta(days=365)).strftime("%Y%m%d")
     try:
         ohlcv = stock.get_market_ohlcv_by_date(start_date, end_date, ticker)
         if ohlcv is None or len(ohlcv) < 20:
-            return False, None, None
+            return False, None, None, None, ""
         high_52w = float(ohlcv["고가"].max())
         last_high = float(ohlcv["고가"].iloc[-1])
         last_close = float(ohlcv["종가"].iloc[-1])
         hit = (last_high >= high_52w * NEAR_HIGH_RATIO) or (last_close >= high_52w * NEAR_HIGH_RATIO)
-        return hit, last_close, high_52w
+        ret_6m = None
+        if len(ohlcv) >= 120:
+            ref_close = float(ohlcv["종가"].iloc[-126]) if len(ohlcv) >= 126 else float(ohlcv["종가"].iloc[0])
+            if ref_close > 0:
+                ret_6m = round((last_close / ref_close - 1) * 100, 2)
+        ma_status = _classify_ma_alignment(ohlcv["종가"]) if hit else ""
+        return hit, last_close, high_52w, ret_6m, ma_status
     except Exception:
-        return False, None, None
+        return False, None, None, None, ""
 
 
 def load_dart_corp_map(api_key: str) -> Dict[str, str]:
@@ -212,10 +270,21 @@ def main() -> None:
     cur_year = int(end_date[:4])
     print(f"[INFO] 기준 영업일: {end_date}")
 
-    df_cap = pd.concat([
-        stock.get_market_cap_by_ticker(end_date, market="KOSPI"),
-        stock.get_market_cap_by_ticker(end_date, market="KOSDAQ"),
-    ])
+    kospi_cap = stock.get_market_cap_by_ticker(end_date, market="KOSPI")
+    kosdaq_cap = stock.get_market_cap_by_ticker(end_date, market="KOSDAQ")
+    market_map: Dict[str, str] = {}
+    for tk in kospi_cap.index:
+        market_map[tk] = "KOSPI"
+    for tk in kosdaq_cap.index:
+        market_map[tk] = "KOSDAQ"
+
+    idx_ret_6m = {
+        "KOSPI": calc_index_6m_return("1001", end_date),
+        "KOSDAQ": calc_index_6m_return("2001", end_date),
+    }
+    print(f"[INFO] 6개월 지수 수익률 — KOSPI: {idx_ret_6m['KOSPI']}% / KOSDAQ: {idx_ret_6m['KOSDAQ']}%")
+
+    df_cap = pd.concat([kospi_cap, kosdaq_cap])
     df_fund = pd.concat([
         stock.get_market_fundamental_by_ticker(end_date, market="KOSPI"),
         stock.get_market_fundamental_by_ticker(end_date, market="KOSDAQ"),
@@ -247,9 +316,13 @@ def main() -> None:
         if any(x in name for x in ("스팩", "SPAC", "ETN", "ETF")) or name.endswith("우"):
             continue
 
-        hit, last_close, high_52w = is_52w_high(ticker, end_date)
+        hit, last_close, high_52w, ret_6m, ma_status = is_52w_high(ticker, end_date)
         if not hit:
             continue
+
+        market = market_map.get(ticker, "")
+        bench_ret = idx_ret_6m.get(market)
+        rs_index = round(ret_6m - bench_ret, 2) if (ret_6m is not None and bench_ret is not None) else None
 
         f_days, i_days = calc_consecutive_buy_days(ticker, end_date)
         if MIN_FLOW_DAYS > 0 and max(f_days or 0, i_days or 0) < MIN_FLOW_DAYS:
@@ -283,6 +356,11 @@ def main() -> None:
 
         sector = ""
         memo_parts = [f"{end_date} 52주 신고가권(고가 {int(high_52w):,}원)" if high_52w else f"{end_date} 52주 신고가권"]
+        if ma_status:
+            memo_parts.append(f"이평선 {ma_status}")
+        if rs_index is not None:
+            sign = "+" if rs_index >= 0 else ""
+            memo_parts.append(f"6M RS vs {market} {sign}{rs_index}%p")
         if f_days and f_days >= 3:
             memo_parts.append(f"외국인 {f_days}일 연속순매수")
         if i_days and i_days >= 3:
@@ -295,6 +373,7 @@ def main() -> None:
         rows_out.append({
             "code": ticker,
             "name": name,
+            "market": market,
             "sector": sector,
             "isFinance": "true" if is_finance_sector(sector) else "false",
             "price": round(float(last_close or row["종가"])),
@@ -311,6 +390,8 @@ def main() -> None:
             "ocf": "" if ocf is None else ocf,
             "fcf": "" if fcf is None else fcf,
             "salesGrowth": "" if sales_growth is None else sales_growth,
+            "rsIndex": "" if rs_index is None else rs_index,
+            "maStatus": ma_status,
             "foreignDays": "" if f_days is None else f_days,
             "instDays": "" if i_days is None else i_days,
             "memo": " · ".join(memo_parts),
@@ -318,9 +399,9 @@ def main() -> None:
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     cols = [
-        "code", "name", "sector", "isFinance", "price", "changePct", "mcap",
+        "code", "name", "market", "sector", "isFinance", "price", "changePct", "mcap",
         "opm3y", "opmAnnual", "opmQ", "per", "pbr", "roe", "debtRatio",
-        "reserveRatio", "ocf", "fcf", "salesGrowth", "foreignDays", "instDays", "memo",
+        "reserveRatio", "ocf", "fcf", "salesGrowth", "rsIndex", "maStatus", "foreignDays", "instDays", "memo",
     ]
     out_df = pd.DataFrame(rows_out, columns=cols)
     out_df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
