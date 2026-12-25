@@ -1,11 +1,6 @@
 """
 한국 주식 52주 신고가 × 이정윤 세무사 조건검색식(A~H) × 외국인·기관 연속매집 자동 수집기
-
-출력 CSV 컬럼:
-code,name,sector,isFinance,price,changePct,mcap,opm3y,opmAnnual,opmQ,per,debtRatio,reserveRatio,salesGrowth,foreignDays,instDays,memo
-
-필수 환경변수 (선택사항이지만 유보율·매출증가율·3년평균 영업이익률 자동 수집에 필요):
-- OPENDART_API_KEY: 금융감독원 OpenDART 무료 API 키
+(PBR, ROE, 영업활동 현금흐름 OCF, 잉여현금흐름 FCF 포함 버전)
 """
 
 from __future__ import annotations
@@ -31,11 +26,10 @@ DART_API_KEY = os.getenv("OPENDART_API_KEY", "").strip()
 MIN_MCAP_EOK = float(os.getenv("MIN_MCAP_EOK", "2000"))
 MAX_PER = float(os.getenv("MAX_PER", "20"))
 MIN_FLOW_DAYS = int(os.getenv("MIN_FLOW_DAYS", "0"))
-NEAR_HIGH_RATIO = float(os.getenv("NEAR_HIGH_RATIO", "0.99"))  # 종가가 52주 고가의 99% 이상이면 신고가권 포함
+NEAR_HIGH_RATIO = float(os.getenv("NEAR_HIGH_RATIO", "0.99"))
 
 
 def get_latest_business_day() -> str:
-    """오늘 기준으로 가장 최근 KRX 영업일(YYYYMMDD) 반환."""
     cur = datetime.now()
     for _ in range(10):
         d = cur.strftime("%Y%m%d")
@@ -55,7 +49,6 @@ def is_finance_sector(sector: str) -> bool:
 
 
 def calc_consecutive_buy_days(ticker: str, end_date: str, lookback_days: int = 40) -> Tuple[Optional[int], Optional[int]]:
-    """최근 거래일 기준 외국인/기관 순매수(거래대금 또는 수량) 연속 일수 계산."""
     start_date = (datetime.strptime(end_date, "%Y%m%d") - timedelta(days=lookback_days)).strftime("%Y%m%d")
     try:
         df = stock.get_market_trading_value_by_date(start_date, end_date, ticker)
@@ -74,15 +67,12 @@ def calc_consecutive_buy_days(ticker: str, end_date: str, lookback_days: int = 4
                     break
             return cnt
 
-        f_days = streak("외국인합계")
-        i_days = streak("기관합계")
-        return f_days, i_days
+        return streak("외국인합계"), streak("기관합계")
     except Exception:
         return None, None
 
 
 def is_52w_high(ticker: str, end_date: str) -> Tuple[bool, Optional[float], Optional[float]]:
-    """종가/고가 기준 52주 신고가 여부 확인."""
     start_date = (datetime.strptime(end_date, "%Y%m%d") - timedelta(days=365)).strftime("%Y%m%d")
     try:
         ohlcv = stock.get_market_ohlcv_by_date(start_date, end_date, ticker)
@@ -98,7 +88,6 @@ def is_52w_high(ticker: str, end_date: str) -> Tuple[bool, Optional[float], Opti
 
 
 def load_dart_corp_map(api_key: str) -> Dict[str, str]:
-    """OpenDART 종목코드(6자리) -> 고유번호(corp_code) 매핑 로드."""
     if not api_key:
         return {}
     url = "https://opendart.fss.or.kr/api/corpCode.xml"
@@ -129,7 +118,6 @@ def _to_float(val: Optional[str]) -> Optional[float]:
 
 
 def _pick_account(rows: list, account_names: tuple, sj_divs: tuple = ("BS",)) -> Optional[float]:
-    """OpenDART fnlttSinglAcntAll 응답에서 재무제표 구분(sj_div) 기준으로 계정 금액 추출."""
     filtered = [r for r in rows if (r.get("sj_div") or "") in sj_divs]
     for key in account_names:
         k_norm = key.replace(" ", "")
@@ -151,7 +139,6 @@ def _pick_account(rows: list, account_names: tuple, sj_divs: tuple = ("BS",)) ->
 
 
 def fetch_dart_ratios(api_key: str, corp_code: str, year: int, reprt_code: str = "11011") -> dict:
-    """OpenDART 단일회사 전체 재무제표에서 매출액·영업이익·영업이익률·부채비율·유보율·매출증가율 추출."""
     if not api_key or not corp_code:
         return {}
     url = "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json"
@@ -204,35 +191,47 @@ def fetch_dart_ratios(api_key: str, corp_code: str, year: int, reprt_code: str =
     debt_ratio = round(liab / equity * 100, 2) if (liab is not None and equity and equity > 0) else None
     reserve_ratio = round((cap_surplus + retained) / capital * 100, 2) if (capital and capital > 0) else None
 
+    ocf_raw = _pick_account(rows, ("영업활동현금흐름", "영업활동으로인한현금흐름", "영업활동순현금흐름"), ("CF",))
+    capex_tangible = _pick_account(rows, ("유형자산의취득", "유형자산의증가"), ("CF",)) or 0.0
+    capex_intangible = _pick_account(rows, ("무형자산의취득", "무형자산의증가"), ("CF",)) or 0.0
+    ocf = round(ocf_raw / 100_000_000, 1) if ocf_raw is not None else None
+    fcf = round((ocf_raw - abs(capex_tangible) - abs(capex_intangible)) / 100_000_000, 1) if ocf_raw is not None else None
+
     return {
         "opm": opm,
         "salesGrowth": sales_growth,
         "debtRatio": debt_ratio,
         "reserveRatio": reserve_ratio,
+        "ocf": ocf,
+        "fcf": fcf,
     }
+
 
 def main() -> None:
     end_date = get_latest_business_day()
     cur_year = int(end_date[:4])
     print(f"[INFO] 기준 영업일: {end_date}")
 
-    # 1) 전 종목 시가총액·등락률·기본지표 조회
-    df_cap_kospi = stock.get_market_cap_by_ticker(end_date, market="KOSPI")
-    df_cap_kosdaq = stock.get_market_cap_by_ticker(end_date, market="KOSDAQ")
-    df_cap = pd.concat([df_cap_kospi, df_cap_kosdaq])
+    df_cap = pd.concat([
+        stock.get_market_cap_by_ticker(end_date, market="KOSPI"),
+        stock.get_market_cap_by_ticker(end_date, market="KOSDAQ"),
+    ])
+    df_fund = pd.concat([
+        stock.get_market_fundamental_by_ticker(end_date, market="KOSPI"),
+        stock.get_market_fundamental_by_ticker(end_date, market="KOSDAQ"),
+    ])
+    df_ohlcv = pd.concat([
+        stock.get_market_ohlcv_by_ticker(end_date, market="KOSPI"),
+        stock.get_market_ohlcv_by_ticker(end_date, market="KOSDAQ"),
+    ])
 
-    df_fund_kospi = stock.get_market_fundamental_by_ticker(end_date, market="KOSPI")
-    df_fund_kosdaq = stock.get_market_fundamental_by_ticker(end_date, market="KOSDAQ")
-    df_fund = pd.concat([df_fund_kospi, df_fund_kosdaq])
-
-    df_ohlcv_kospi = stock.get_market_ohlcv_by_ticker(end_date, market="KOSPI")
-    df_ohlcv_kosdaq = stock.get_market_ohlcv_by_ticker(end_date, market="KOSDAQ")
-    df_ohlcv = pd.concat([df_ohlcv_kospi, df_ohlcv_kosdaq])
-
-    base = df_cap[["시가총액"]].join(df_fund[["PER", "PBR", "EPS"]], how="inner").join(df_ohlcv[["종가", "등락률"]], how="inner")
+    base = (
+        df_cap[["시가총액"]]
+        .join(df_fund[["PER", "PBR", "EPS"]], how="inner")
+        .join(df_ohlcv[["종가", "등락률"]], how="inner")
+    )
     base["mcap_eok"] = base["시가총액"] / 100_000_000
 
-    # 2) 조건 A(시가총액) & E(PER) 1차 빠른 필터 (호출 수 절감)
     cand = base[(base["mcap_eok"] >= MIN_MCAP_EOK) & (base["PER"] > 0) & (base["PER"] <= MAX_PER)]
     print(f"[INFO] 시총 {MIN_MCAP_EOK:.0f}억↑ & PER 0~{MAX_PER:.0f}배 1차 후보: {len(cand)}종목")
 
@@ -240,12 +239,11 @@ def main() -> None:
     if DART_API_KEY:
         print(f"[INFO] OpenDART 고유번호 매핑 완료: {len(corp_map)}종목")
     else:
-        print("[WARN] OPENDART_API_KEY 미설정: 유보율·매출증가율·영업이익률 세부항목은 빈칸으로 출력됩니다.")
+        print("[WARN] OPENDART_API_KEY 미설정")
 
     rows_out = []
     for ticker, row in cand.iterrows():
         name = stock.get_market_ticker_name(ticker)
-        # 우선주 / 스팩 / ETF 단순 제외
         if any(x in name for x in ("스팩", "SPAC", "ETN", "ETF")) or name.endswith("우"):
             continue
 
@@ -257,11 +255,10 @@ def main() -> None:
         if MIN_FLOW_DAYS > 0 and max(f_days or 0, i_days or 0) < MIN_FLOW_DAYS:
             continue
 
-        opm_3y = opm_annual = opm_q = debt_ratio = reserve_ratio = sales_growth = None
+        opm_3y = opm_annual = opm_q = debt_ratio = reserve_ratio = sales_growth = ocf = fcf = None
         if DART_API_KEY and ticker in corp_map:
             cc = corp_map[ticker]
             annual_list = []
-            # 최근 3개 사업연도 사업보고서
             for y in (cur_year - 1, cur_year - 2, cur_year - 3):
                 r = fetch_dart_ratios(DART_API_KEY, cc, y, "11011")
                 if y == cur_year - 1 and r:
@@ -269,13 +266,14 @@ def main() -> None:
                     sales_growth = r.get("salesGrowth")
                     debt_ratio = r.get("debtRatio")
                     reserve_ratio = r.get("reserveRatio")
+                    ocf = r.get("ocf")
+                    fcf = r.get("fcf")
                 if r.get("opm") is not None:
                     annual_list.append(r["opm"])
                 time.sleep(0.08)
             if annual_list:
                 opm_3y = round(sum(annual_list) / len(annual_list), 2)
 
-            # 최근 분기(3분기 우선, 없으면 반기/1분기)
             for code in ("11014", "11012", "11013"):
                 rq = fetch_dart_ratios(DART_API_KEY, cc, cur_year, code)
                 if rq.get("opm") is not None:
@@ -290,6 +288,10 @@ def main() -> None:
         if i_days and i_days >= 3:
             memo_parts.append(f"기관 {i_days}일 연속순매수")
 
+        per_val = float(row["PER"])
+        pbr_val = float(row["PBR"]) if pd.notna(row["PBR"]) else None
+        roe_val = round(pbr_val / per_val * 100, 2) if (pbr_val is not None and per_val > 0) else None
+
         rows_out.append({
             "code": ticker,
             "name": name,
@@ -301,9 +303,13 @@ def main() -> None:
             "opm3y": "" if opm_3y is None else opm_3y,
             "opmAnnual": "" if opm_annual is None else opm_annual,
             "opmQ": "" if opm_q is None else opm_q,
-            "per": round(float(row["PER"]), 2),
+            "per": round(per_val, 2),
+            "pbr": "" if pbr_val is None else round(pbr_val, 2),
+            "roe": "" if roe_val is None else roe_val,
             "debtRatio": "" if debt_ratio is None else debt_ratio,
             "reserveRatio": "" if reserve_ratio is None else reserve_ratio,
+            "ocf": "" if ocf is None else ocf,
+            "fcf": "" if fcf is None else fcf,
             "salesGrowth": "" if sales_growth is None else sales_growth,
             "foreignDays": "" if f_days is None else f_days,
             "instDays": "" if i_days is None else i_days,
@@ -313,8 +319,8 @@ def main() -> None:
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     cols = [
         "code", "name", "sector", "isFinance", "price", "changePct", "mcap",
-        "opm3y", "opmAnnual", "opmQ", "per", "debtRatio", "reserveRatio",
-        "salesGrowth", "foreignDays", "instDays", "memo",
+        "opm3y", "opmAnnual", "opmQ", "per", "pbr", "roe", "debtRatio",
+        "reserveRatio", "ocf", "fcf", "salesGrowth", "foreignDays", "instDays", "memo",
     ]
     out_df = pd.DataFrame(rows_out, columns=cols)
     out_df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
