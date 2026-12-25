@@ -128,14 +128,22 @@ def _to_float(val: Optional[str]) -> Optional[float]:
         return None
 
 
-def _pick_account(rows: list, account_names: tuple, pref_fs: str = "CFS") -> Optional[float]:
-    """연결(CFS) 우선, 없으면 별도(OFS)에서 계정 금액 추출."""
-    for fs in (pref_fs, "OFS" if pref_fs == "CFS" else "CFS"):
-        for r in rows:
-            if r.get("fs_div") != fs:
-                continue
-            name = (r.get("account_nm") or "").strip()
-            if any(k == name or k in name for k in account_names):
+def _pick_account(rows: list, account_names: tuple, sj_divs: tuple = ("BS",)) -> Optional[float]:
+    """OpenDART fnlttSinglAcntAll 응답에서 재무제표 구분(sj_div) 기준으로 계정 금액 추출."""
+    filtered = [r for r in rows if (r.get("sj_div") or "") in sj_divs]
+    for key in account_names:
+        k_norm = key.replace(" ", "")
+        for r in filtered:
+            name = (r.get("account_nm") or "").strip().replace(" ", "")
+            if name == k_norm:
+                amt = _to_float(r.get("thstrm_amount"))
+                if amt is not None:
+                    return amt
+    for key in account_names:
+        k_norm = key.replace(" ", "")
+        for r in filtered:
+            name = (r.get("account_nm") or "").strip().replace(" ", "")
+            if k_norm in name and "기타" not in name and "금융" not in name:
                 amt = _to_float(r.get("thstrm_amount"))
                 if amt is not None:
                     return amt
@@ -143,11 +151,7 @@ def _pick_account(rows: list, account_names: tuple, pref_fs: str = "CFS") -> Opt
 
 
 def fetch_dart_ratios(api_key: str, corp_code: str, year: int, reprt_code: str = "11011") -> dict:
-    """
-    OpenDART 단일회사 전체 재무제표에서
-    - 매출액, 영업이익, 영업이익률, 부채비율, 유보율(대체 산출), 전기 매출액 대비 매출증가율 추출
-    reprt_code: 11011(사업보고서), 11012(반기), 11013(1분기), 11014(3분기)
-    """
+    """OpenDART 단일회사 전체 재무제표에서 매출액·영업이익·영업이익률·부채비율·유보율·매출증가율 추출."""
     if not api_key or not corp_code:
         return {}
     url = "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json"
@@ -172,23 +176,28 @@ def fetch_dart_ratios(api_key: str, corp_code: str, year: int, reprt_code: str =
         return {}
 
     def get_pair(keys: tuple) -> Tuple[Optional[float], Optional[float]]:
-        for r in rows:
-            nm = (r.get("account_nm") or "").strip()
-            if any(k == nm for k in keys):
-                return _to_float(r.get("thstrm_amount")), _to_float(r.get("frmtrm_amount"))
-        for r in rows:
-            nm = (r.get("account_nm") or "").strip()
-            if any(k in nm for k in keys):
-                return _to_float(r.get("thstrm_amount")), _to_float(r.get("frmtrm_amount"))
+        is_rows = [r for r in rows if (r.get("sj_div") or "") in ("IS", "CIS")]
+        for k in keys:
+            k_norm = k.replace(" ", "")
+            for r in is_rows:
+                nm = (r.get("account_nm") or "").strip().replace(" ", "")
+                if nm == k_norm:
+                    return _to_float(r.get("thstrm_amount")), _to_float(r.get("frmtrm_amount"))
+        for k in keys:
+            k_norm = k.replace(" ", "")
+            for r in is_rows:
+                nm = (r.get("account_nm") or "").strip().replace(" ", "")
+                if k_norm in nm and "기타" not in nm and "금융" not in nm:
+                    return _to_float(r.get("thstrm_amount")), _to_float(r.get("frmtrm_amount"))
         return None, None
 
     rev, rev_prev = get_pair(("매출액", "수익(매출액)", "영업수익"))
     op, _ = get_pair(("영업이익", "영업이익(손실)"))
-    liab = _pick_account(rows, ("부채총계",))
-    equity = _pick_account(rows, ("자본총계",))
-    capital = _pick_account(rows, ("자본금",))
-    cap_surplus = _pick_account(rows, ("자본잉여금", "주식발행초과금")) or 0.0
-    retained = _pick_account(rows, ("이익잉여금", "결손금")) or 0.0
+    liab = _pick_account(rows, ("부채총계",), ("BS",))
+    equity = _pick_account(rows, ("자본총계",), ("BS",))
+    capital = _pick_account(rows, ("자본금",), ("BS",))
+    cap_surplus = _pick_account(rows, ("자본잉여금", "주식발행초과금"), ("BS",)) or 0.0
+    retained = _pick_account(rows, ("이익잉여금", "결손금"), ("BS",)) or 0.0
 
     opm = round(op / rev * 100, 2) if (op is not None and rev and rev != 0) else None
     sales_growth = round((rev - rev_prev) / abs(rev_prev) * 100, 2) if (rev is not None and rev_prev and rev_prev != 0) else None
@@ -201,7 +210,6 @@ def fetch_dart_ratios(api_key: str, corp_code: str, year: int, reprt_code: str =
         "debtRatio": debt_ratio,
         "reserveRatio": reserve_ratio,
     }
-
 
 def main() -> None:
     end_date = get_latest_business_day()
