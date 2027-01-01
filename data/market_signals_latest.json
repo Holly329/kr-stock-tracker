@@ -1,0 +1,215 @@
+{
+  "updatedAt": "2027-01-01 07:43",
+  "krBaseDate": "20261230",
+  "ytdYear": "2026",
+  "kospi": {
+    "current": 5177.8,
+    "ma60": 5414.22,
+    "avg3y": 3999.82,
+    "ma10y": 2903.32,
+    "pbr": 1.28,
+    "peak52w": 9385.59,
+    "peakYtd": 9385.59
+  },
+  "kosdaq": {
+    "current": 779.11,
+    "ma60": 735.57,
+    "avg3y": 841.78,
+    "ma10y": 807.13,
+    "pbr": 1.77,
+    "peak52w": 1229.42,
+    "peakYtd": 1229.42
+  },
+  "kodex": {
+    "k200": {
+      "name": "KODEX 200",
+      "code": "069500",
+      "price": 79720.0,
+      "ma60": 83918.72
+    },
+    "lev": {
+      "name": "KODEX 레버리지",
+      "code": "122630",
+      "price": 53540.0,
+      "ma60": 62795.88
+    }
+  },
+  "etfs": [
+    {
+      "id": "m_vix",
+      "name": "VIX (공포지수)",
+      "code": "^VIX",
+      "group": "macro",
+      "unit": "",
+      "price": 17.69,
+      "ma60": 20.46,
+      "avg3y": 17.76,
+      "memo": "20↑ 경계 · 30↑ 공포(폭락장)"
+    },
+    {
+      "id": "m_dxy",
+      "name": "달러인덱스 (DXY)",
+      "code": "DX-Y.NYB",
+      "group": "macro",
+      "unit": "",
+      "price": 107.44,
+      "ma60": 103.76,
+      "avg3y": 101.8,
+      "memo": "60일선 대비 달러 강/약"
+    },
+    {
+      "id": "m_usdkrw",
+      "name": "원/달러 환율",
+      "code": "KRW=X",
+      "group": "macro",
+      "unit": "원",
+      "price": 1326.8,
+      "ma60": 1333.98,
+      "avg3y": 1403.31,
+      "memo": "외국인 수급·환차익 체크"
+    },
+    {
+      "id": "m_jpykrw",
+      "name": "원/엔 환율 (100엔)",
+      "code": "JPYKRW=X",
+      "group": "macro",
+      "unit": "원",
+      "price": 813.1,
+      "ma60": 835.73,
+      "avg3y": 916.11,
+      "memo": "100엔당 원화 환산"
+    },
+    {
+      "id": "m_us10y",
+      "name": "미국 10년물 금리",
+      "code": "^TNX",
+      "group": "macro",
+      "unit": "%",
+      "price": 5.2,
+      "ma60": 5.02,
+      "avg3y": 4.37,
+      "memo": "연준 피봇 선행 지표"
+    },
+    {
+      "id": "m_wti",
+      "name": "WTI 유가",
+      "code": "CL=F",
+      "group": "macro",
+      "unit": "$",
+      "price": 80.87,
+      "ma60": 88.12,
+      "avg3y": 75.13,
+      "memo": "물가·원자재 압력 체크"
+    },
+    {
+      "id": "idx_kospi",
+      "name": "코스피 (KOSPI)",
+      "code": "KOSPI",
+      "group": "equity",
+      "unit": "",
+      "price": 5177.8,
+      "ma60": 5414.22,
+      "avg3y": 3999.82,
+      "memo": "MDD·PBR(0.9↓)·10년선 기준"
+    },
+    {
+      "id": "idx_kosdaq",
+      "name": "코스닥 (KOSDAQ)",
+      "code": "KOSDAQ",
+      "group": "equity",
+      "unit": "",
+      "price": 779.11,
+      "ma60": 735.57,
+      "avg3y": 841.78,
+      "memo": "PBR(0.9↓)·10년선·130%↑ 매도"
+    },
+    {
+      "id": "etf_spy",
+      "name": "SPY (S&P 500)",
+      "code": "SPY",
+      "group": "equity",
+      "unit": "",
+      "price": 723.41,
+      "ma60": 741.9,
+      "avg3y": 629.58,
+      "memo": "미국 대형주 대표 · 130%↑ 분할매도"
+    },
+    {
+      "id": "etf_qqq",
+      "name": "QQQ (나스닥 100)",
+      "code": "QQQ",
+      "group": "equity",
+      "unit": "",
+      "price": 662.52,
+      "ma60": 680.05,
+      "avg3y": 562.61,
+      "memo": "미국 기술주 대표 · 130%↑ 분할매도"
+    },
+    {
+      "id": "etf_soxx",
+      "name": "SOXX (반도체)",
+      "code": "SOXX",
+      "group": "equity",
+      "unit": "",
+      "price": 135.67,
+      "ma60": 149.75,
+      "avg3y": 102.7,
+      "memo": "반도체 섹터 · 130%↑ 분할매도"
+    },
+    {
+      "id": "idx_n225",
+      "name": "일본 대표지수 (닛케이225)",
+      "code": "^N225",
+      "group": "equity",
+      "unit": "",
+      "price": 61060.46,
+      "ma60": 61692.16,
+      "avg3y": 47154.16,
+      "memo": "일본 대표 · 130%↑ 분할매도"
+    },
+    {
+      "id": "idx_ssec",
+      "name": "중국 대표지수 (상하이종합)",
+      "code": "000001.SS",
+      "group": "equity",
+      "unit": "",
+      "price": 3610.97,
+      "ma60": 3638.67,
+      "avg3y": 3519.47,
+      "memo": "중국 대표 · 130%↑ 분할매도"
+    },
+    {
+      "id": "etf_gld",
+      "name": "금 (GLD)",
+      "code": "GLD",
+      "group": "equity",
+      "unit": "",
+      "price": 326.88,
+      "ma60": 352.74,
+      "avg3y": 313.3,
+      "memo": "안전자산 · 130%↑ 과열 점검"
+    },
+    {
+      "id": "etf_slv",
+      "name": "은 (SLV)",
+      "code": "SLV",
+      "group": "equity",
+      "unit": "",
+      "price": 38.03,
+      "ma60": 43.83,
+      "avg3y": 41.0,
+      "memo": "귀금속 · 130%↑ 과열 점검"
+    },
+    {
+      "id": "etf_cper",
+      "name": "구리 (CPER)",
+      "code": "CPER",
+      "group": "equity",
+      "unit": "",
+      "price": 35.84,
+      "ma60": 35.9,
+      "avg3y": 31.27,
+      "memo": "경기선행 · 130%↑ 과열 점검"
+    }
+  ]
+}
