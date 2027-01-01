@@ -4,7 +4,7 @@
   1) 박세익 전무 (체슬리TV): 주봉 볼린저밴드(20,2) 상단 돌파 + 거래량 증가 = 매수 / RSI(14) 70(또는 50) 하향 돌파 = 매도
   2) 김종봉 대표 (김작가TV): 해당 대표지수(KOSPI/KOSDAQ/S&P500/NASDAQ)보다 강한(아웃퍼폼) 종목 선별
 - 포함 지표:
-  1W/1M/6M 대표지수 대비 아웃퍼폼(%p), 60일 이격도, 52주 MDD, 52주 최고/최저가, 외국인·기관 연속수급, 이평선 역·정배열
+  1W/1M/6M 대표지수 대비 아웃퍼폼(%p), 60일 이격도, 52주 MDD, 52주 최고/최저가, 외국인·기관 연속수급, 이평선 역·정배열 (+ 역→정 전환일)
 - 별도 API 키 불필요 (pykrx + yfinance)
 - 출력: data/chesley_signals_latest.json
 """
@@ -34,30 +34,47 @@ def _calc_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return 100 - (100 / (1 + rs))
 
 
-def _classify_ma(close: pd.Series) -> str:
+def _classify_ma(close: pd.Series) -> Tuple[str, Optional[str]]:
+    """이평선 배열 상태와 역→정 전환 시 최초 전환 날짜(YYYY-MM-DD)를 반환."""
     if len(close) < 120:
-        return "데이터부족"
+        return "데이터부족", None
     ma5 = close.rolling(5).mean()
     ma20 = close.rolling(20).mean()
     ma60 = close.rolling(60).mean()
     ma120 = close.rolling(120).mean()
-    c_now = float(close.iloc[-1])
-    m5, m20, m60, m120 = float(ma5.iloc[-1]), float(ma20.iloc[-1]), float(ma60.iloc[-1]), float(ma120.iloc[-1])
-    bull = m5 > m20 > m60 > m120
-    short_bull = (m5 > m20 > m60) and (c_now > m120)
-    bear = m5 < m20 < m60 < m120
+
+    bull_s = (ma5 > ma20) & (ma20 > ma60) & (ma60 > ma120)
+    short_bull_s = (ma5 > ma20) & (ma20 > ma60) & (close > ma120)
+    state_s = bull_s | short_bull_s
+    bear_s = (ma5 < ma20) & (ma20 < ma60) & (ma60 < ma120)
+
+    is_bull = bool(bull_s.iloc[-1])
+    is_state = bool(state_s.iloc[-1])
+    is_bear = bool(bear_s.iloc[-1])
+
     if len(close) >= 141:
-        pm5, pm20, pm60, pm120 = float(ma5.iloc[-21]), float(ma20.iloc[-21]), float(ma60.iloc[-21]), float(ma120.iloc[-21])
-        was_not_bull = not (pm5 > pm20 > pm60 > pm120)
+        was_not_bull = not bool(bull_s.iloc[-21])
     else:
         was_not_bull = False
-    if (bull or short_bull) and was_not_bull:
-        return "역→정 전환"
-    if bull:
-        return "정배열"
-    if bear:
-        return "역배열"
-    return "혼조"
+
+    if is_state and was_not_bull:
+        # 가장 최근 전환(False -> True) 날짜 찾기 (최대 최근 40거래일 탐색)
+        turn_date: Optional[str] = None
+        max_lookback = min(40, len(state_s) - 1)
+        idx = len(state_s) - 1
+        while idx > len(state_s) - 1 - max_lookback and idx >= 1:
+            if bool(state_s.iloc[idx]) and not bool(state_s.iloc[idx - 1]):
+                ts = close.index[idx]
+                turn_date = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)[:10]
+                break
+            idx -= 1
+        return "역→정 전환", turn_date
+
+    if is_bull:
+        return "정배열", None
+    if is_bear:
+        return "역배열", None
+    return "혼조", None
 
 
 def _analyze_ohlcv(
@@ -76,7 +93,6 @@ def _analyze_ohlcv(
     close = df["Close"].astype(float)
     high = df["High"].astype(float)
     low = df["Low"].astype(float)
-    vol = df["Volume"].astype(float) if "Volume" in df.columns else pd.Series(0.0, index=df.index)
 
     price = float(close.iloc[-1])
     prev = float(close.iloc[-2]) if len(close) >= 2 else price
@@ -145,6 +161,8 @@ def _analyze_ohlcv(
     else:
         signal = "중립"
 
+    ma_status, ma_turn_date = _classify_ma(close)
+
     return {
         "price": round(price, 2),
         "changePct": chg_pct,
@@ -161,7 +179,8 @@ def _analyze_ohlcv(
         "rsi": round(rsi_now, 1) if rsi_now is not None else None,
         "sell70": bool(sell_70),
         "sell50": bool(sell_50),
-        "maStatus": _classify_ma(close),
+        "maStatus": ma_status,
+        "maTurnDate": ma_turn_date,
         "signal": signal,
     }
 
